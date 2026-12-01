@@ -885,6 +885,23 @@ export class EmployeeService {
           : assignment.validUntil;
 
       assertValidDateRange(nextStartsOn, nextValidUntil);
+      if (assignment.contractType === 'INDETERMINADO' && nextValidUntil)
+        throwEmployeeError(
+          HttpStatus.BAD_REQUEST,
+          'VALIDATION_ERROR',
+          'Contrato indeterminado não admite data final. Revise o contrato.',
+        );
+      if (
+        assignment.contractType === 'DETERMINADO' &&
+        !assignment.validityPending &&
+        !nextValidUntil
+      )
+        throwEmployeeError(
+          HttpStatus.BAD_REQUEST,
+          'VALIDATION_ERROR',
+          'Contrato determinado exige data de validade.',
+        );
+      const nextValidityPending = assignment.validityPending && !nextValidUntil;
 
       const nextActive =
         dto.active !== undefined ? dto.active : assignment.active;
@@ -901,6 +918,7 @@ export class EmployeeService {
           title: nextTitle,
           startsOn: nextStartsOn,
           validUntil: nextValidUntil,
+          validityPending: nextValidityPending,
           active: nextActive,
           endedAt: nextEndedAt,
         },
@@ -933,6 +951,8 @@ export class EmployeeService {
           reason: normalizeDisplayText(dto.reason),
           changedFields: {
             assignmentId,
+            validityPending: nextValidityPending,
+            validUntil: nextValidUntil?.toISOString().slice(0, 10) ?? null,
             title: nextTitle,
             active: nextActive,
           },

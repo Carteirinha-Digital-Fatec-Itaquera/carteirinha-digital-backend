@@ -351,13 +351,50 @@
     "/funcionarios/importacoes/analisar": {
       "post": {
         "summary": "Analisar arquivo CSV/XLSX sem cadastrar",
-        "tags": ["Importação"]
+        "tags": ["Importação"],
+        "description": "CREATE_ONLY por padrão. Aceita CSV/XLSX legado na aba Funcionarios e XLSX oficial Dados Carteirinha Digital com as sete colunas. schemaVersion 2.0-fatec preserva contractType e validityPending no vínculo; admissão inicia o vínculo. PENDING_EXTENSION não permite emissão nem QR sem outro vínculo elegível. Não envia convites."
       }
     },
     "/funcionarios/importacoes/{batchId}": {
       "get": {
         "summary": "Consultar lote de importação",
-        "tags": ["Importação"]
+        "tags": ["Importação"],
+        "description": "Apenas a Secretaria criadora pode consultar o lote. O progresso conta grupos únicos selecionados, calculados das linhas persistidas; RUNNING nunca retorna 100%. O processamento é independente do navegador.",
+        "responses": {
+          "200": {
+            "description": "Estado real do lote e progresso por funcionários únicos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "batchId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "ANALYZED",
+                        "RUNNING",
+                        "COMPLETED",
+                        "PARTIAL",
+                        "CANCELLED",
+                        "EXPIRED"
+                      ]
+                    },
+                    "progress": {
+                      "$ref": "#/components/schemas/EmployeeImportProgress"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Lote de outra Secretaria"
+          }
+        }
       }
     },
     "/funcionarios/importacoes/{batchId}/linhas": {
@@ -481,6 +518,44 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          }
+        }
+      },
+      "EmployeeImportProgress": {
+        "type": "object",
+        "required": [
+          "total",
+          "processed",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "percentage"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "processed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "succeeded": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cancelled": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "percentage": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
           }
         }
       }

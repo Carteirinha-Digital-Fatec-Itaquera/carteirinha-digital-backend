@@ -1,6 +1,8 @@
 import { EmployeeAccountStatus, PhotoStatus } from '@prisma/client';
 
 export interface EmployeeAssignmentEntity {
+  contractType?: string | null;
+  validityPending?: boolean;
   id: string;
   employeeId: string;
   title: string;

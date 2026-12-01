@@ -12,6 +12,8 @@ const GROUPS_PER_TICK = 25;
 const MAX_CONCURRENCY = 3;
 
 interface StoredRowInput {
+  contractType?: string | null;
+  validityPending?: boolean;
   funcionarioId?: string | null;
   funcaoId?: string | null;
   name?: string | null;
@@ -164,15 +166,17 @@ export class EmployeeImportWorkerService {
           },
         });
         if (existingAudit) {
-          await tx.employeeImportRow.updateMany({
-            where: { batchId, groupId },
-            data: {
-              state: 'SUCCEEDED',
-              employeeId: existingAudit.employeeId,
-              operationKey,
-              processedAt: new Date(),
-            },
-          });
+          for (const row of rows) {
+            await tx.employeeImportRow.update({
+              where: { id: row.id },
+              data: {
+                state: 'SUCCEEDED',
+                employeeId: existingAudit.employeeId,
+                operationKey: `${operationKey}:${row.rowNumber}`,
+                processedAt: new Date(),
+              },
+            });
+          }
           return;
         }
 
@@ -231,6 +235,8 @@ export class EmployeeImportWorkerService {
               assignments: {
                 create: parsed.map((p) => ({
                   title: p.input.assignmentTitle as string,
+                  contractType: p.input.contractType ?? null,
+                  validityPending: p.input.validityPending ?? false,
                   startsOn: p.input.startsOn
                     ? parseIsoDateOnly(p.input.startsOn, 'inicio_funcao')
                     : null,
@@ -372,6 +378,7 @@ export class EmployeeImportWorkerService {
                     : {}),
                   ...(inp.validUntil
                     ? {
+                        validityPending: false,
                         validUntil: parseIsoDateOnly(
                           inp.validUntil,
                           'fim_funcao',

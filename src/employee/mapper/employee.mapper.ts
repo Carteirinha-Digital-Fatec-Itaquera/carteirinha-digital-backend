@@ -36,6 +36,8 @@ export class EmployeeMapper {
     return {
       id: assignment.id,
       title: assignment.title,
+      contractType: assignment.contractType ?? null,
+      validityPending: assignment.validityPending ?? false,
       startsOn: dbDateToIsoDate(assignment.startsOn),
       validUntil: dbDateToIsoDate(assignment.validUntil),
       active: assignment.active,
