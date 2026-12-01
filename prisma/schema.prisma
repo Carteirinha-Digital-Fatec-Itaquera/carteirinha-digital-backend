@@ -741,6 +741,8 @@ model Employee {
 }
 
 model EmployeeAssignment {
+  contractType String?
+  validityPending Boolean @default(false)
   id         String    @id @default(uuid())
   employeeId String
   employee   Employee  @relation(fields: [employeeId], references: [id], onDelete: Restrict)

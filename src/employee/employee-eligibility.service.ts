@@ -55,12 +55,13 @@ export class EmployeeEligibilityService {
   getAssignmentEffectiveStatus(
     assignment: Pick<
       EmployeeAssignmentEntity,
-      'active' | 'archivedAt' | 'startsOn' | 'validUntil'
+      'active' | 'archivedAt' | 'startsOn' | 'validUntil' | 'validityPending'
     >,
     now: Date = new Date(),
   ): EmployeeAssignmentEffectiveStatus {
     if (assignment.archivedAt) return 'ARCHIVED';
     if (!assignment.active) return 'ENDED';
+    if (assignment.validityPending) return 'PENDING_EXTENSION';
 
     const today = formatSaoPauloDate(now);
     const startsOn = dbDateToIsoDate(assignment.startsOn);
@@ -79,7 +80,13 @@ export class EmployeeEligibilityService {
     assignments: Array<
       Pick<
         EmployeeAssignmentEntity,
-        'id' | 'title' | 'active' | 'archivedAt' | 'startsOn' | 'validUntil'
+        | 'id'
+        | 'title'
+        | 'active'
+        | 'archivedAt'
+        | 'startsOn'
+        | 'validUntil'
+        | 'validityPending'
       >
     >,
     photos: Array<
@@ -147,6 +154,14 @@ export class EmployeeEligibilityService {
 
     let validityKind: EmployeeValidityKind = 'NO_ACTIVE_ASSIGNMENT';
     let validUntil: string | null = null;
+    if (
+      activeAssignments.length === 0 &&
+      assignments.some(
+        (a) =>
+          this.getAssignmentEffectiveStatus(a, now) === 'PENDING_EXTENSION',
+      )
+    )
+      validityKind = 'PENDING_EXTENSION';
 
     if (activeAssignments.length > 0) {
       const hasIndeterminate = activeAssignments.some(

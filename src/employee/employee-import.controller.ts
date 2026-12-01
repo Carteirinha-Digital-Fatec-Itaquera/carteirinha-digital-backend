@@ -89,8 +89,11 @@ export class EmployeeImportController {
 
   @Get('importacoes/:batchId')
   @Header('Cache-Control', 'no-store')
-  getBatch(@Param('batchId', ParseUUIDPipe) batchId: string) {
-    return this.importService.getBatch(batchId);
+  getBatch(
+    @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Req() req: SecretaryRequest,
+  ) {
+    return this.importService.getBatch(batchId, req.secretary.id);
   }
 
   @Get('importacoes/:batchId/linhas')
@@ -99,8 +102,14 @@ export class EmployeeImportController {
     @Param('batchId', ParseUUIDPipe) batchId: string,
     @Query('cursor') cursor?: string,
     @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+    @Req() req?: SecretaryRequest,
   ) {
-    return this.importService.getBatchRows(batchId, cursor, limit);
+    return this.importService.getBatchRows(
+      batchId,
+      cursor,
+      limit,
+      req?.secretary.id,
+    );
   }
 
   @Post('importacoes/:batchId/confirmar')
@@ -158,9 +167,14 @@ export class EmployeeImportController {
     @Param('batchId', ParseUUIDPipe) batchId: string,
     @Query('format') format: string | undefined,
     @Res() res: Response,
+    @Req() req: SecretaryRequest,
   ) {
     const fmt = format === 'xlsx' ? 'xlsx' : 'csv';
-    const file = await this.importService.exportReport(batchId, fmt);
+    const file = await this.importService.exportReport(
+      batchId,
+      fmt,
+      req.secretary.id,
+    );
     res.setHeader('Content-Type', file.contentType);
     res.setHeader(
       'Content-Disposition',

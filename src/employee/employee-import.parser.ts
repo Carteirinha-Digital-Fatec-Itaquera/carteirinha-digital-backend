@@ -1,6 +1,7 @@
 import { HttpStatus } from '@nestjs/common';
 import { parse as parseCsv } from 'csv-parse/sync';
 import * as XLSX from 'xlsx';
+import { isEmail } from 'class-validator';
 import {
   assertValidDateRange,
   normalizeDisplayText,
@@ -13,9 +14,26 @@ import {
 
 export const EMPLOYEE_IMPORT_SCHEMA_VERSION = '1.0';
 export const EMPLOYEE_IMPORT_SHEET_NAME = 'Funcionarios';
+export const OFFICIAL_EMPLOYEE_IMPORT_SHEET = 'Dados Carteirinha Digital';
+export const OFFICIAL_EMPLOYEE_IMPORT_COLUMNS = [
+  'matr',
+  'nome',
+  'contrato',
+  'emprego',
+  'admissão',
+  'validade máxima',
+  'e-mail institucional',
+];
 export const EMPLOYEE_IMPORT_MAX_FILE_BYTES = 2 * 1024 * 1024; // 2MB
 export const EMPLOYEE_IMPORT_MAX_ROWS = 1000;
 export const EMPLOYEE_IMPORT_MAX_COLS = 30;
+// SheetJS exposes SSF as any; constrain the two documented APIs at this boundary.
+const ssf = XLSX.SSF as {
+  parse_date_code: (
+    serial: number,
+  ) => { y: number; m: number; d: number } | null;
+  format: (format: string, value: number) => string;
+};
 
 export const EMPLOYEE_IMPORT_COLUMNS = [
   'funcionario_id',
@@ -33,6 +51,9 @@ export const EMPLOYEE_IMPORT_COLUMNS = [
 ] as const;
 
 export interface ParsedEmployeeImportRow {
+  sourceModel?: 'FATEC';
+  contractType?: string | null;
+  validityPending?: boolean;
   rowNumber: number;
   funcionarioId: string | null;
   funcaoId: string | null;
@@ -90,13 +111,17 @@ function parseCellDateValue(raw: unknown, fieldName: string): string | null {
     return `${y}-${m}-${d}`;
   }
   if (typeof raw === 'number' && Number.isFinite(raw)) {
-    const parsed = XLSX.SSF.parse_date_code(raw);
+    const parsed = ssf.parse_date_code(raw);
+    if (raw < 1 || Math.floor(raw) === 60)
+      throw new Error(`Data inválida em ${fieldName}`);
     if (!parsed || !parsed.y || !parsed.m || !parsed.d) {
       throw new Error(`Data inválida em ${fieldName}`);
     }
-    return `${String(parsed.y).padStart(4, '0')}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`;
+    const iso = `${String(parsed.y).padStart(4, '0')}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`;
+    return parseIsoDateOnly(iso, fieldName).toISOString().slice(0, 10);
   }
-  const str = String(raw).trim();
+  if (typeof raw !== 'string') throw new Error(`Data inválida em ${fieldName}`);
+  const str = raw.trim();
   if (!str) return null;
   if (/^\d{2}\/\d{2}\/\d{4}$/.test(str)) {
     throw new Error(
@@ -113,7 +138,7 @@ function parseActiveFlag(raw: unknown): {
 } {
   if (raw === undefined || raw === null)
     return { value: null, defaulted: false };
-  const text = String(raw).trim().toUpperCase();
+  const text = cellToString(raw).trim().toUpperCase();
   if (!text) return { value: null, defaulted: false };
   if (text === 'SIM' || text === 'TRUE' || text === '1') {
     return { value: true, defaulted: false };
@@ -130,6 +155,15 @@ function validateHeaders(headers: string[]): void {
   const normalized = headers.map((h) => h.trim().toLowerCase());
   const required = ['nome_completo', 'email', 'data_admissao', 'funcao'];
   const hasAny = required.some((col) => normalized.includes(col));
+  if (
+    new Set(normalized.filter(Boolean)).size !==
+    normalized.filter(Boolean).length
+  )
+    throwEmployeeError(
+      HttpStatus.BAD_REQUEST,
+      'IMPORT_SCHEMA_INVALID',
+      'Cabeçalhos duplicados.',
+    );
   if (!hasAny || normalized.length > EMPLOYEE_IMPORT_MAX_COLS) {
     throwEmployeeError(
       HttpStatus.BAD_REQUEST,
@@ -298,7 +332,16 @@ export function parseEmployeeImportFile(params: {
         'Arquivo .xlsx inválido ou renomeado.',
       );
     }
-    return parseXlsxImport(buffer);
+    try {
+      return parseXlsxImport(buffer);
+    } catch (error) {
+      if (error instanceof Error && 'getStatus' in error) throw error;
+      throwEmployeeError(
+        HttpStatus.BAD_REQUEST,
+        'IMPORT_SCHEMA_INVALID',
+        'Não foi possível ler o XLSX. Verifique o formato e as datas do arquivo.',
+      );
+    }
   }
 
   if (lowerName.endsWith('.csv')) {
@@ -367,11 +410,14 @@ function parseCsvImport(buffer: Buffer): ParsedEmployeeImportRow[] {
 }
 
 function parseXlsxImport(buffer: Buffer): ParsedEmployeeImportRow[] {
+  assertSafeXlsxArchive(buffer);
   const start = Date.now();
   const workbook = XLSX.read(buffer, {
     type: 'buffer',
     cellFormula: true,
-    cellDates: true,
+    cellDates: false,
+    cellNF: true,
+    bookVBA: true,
     sheetRows: EMPLOYEE_IMPORT_MAX_ROWS + 2,
   });
 
@@ -391,7 +437,17 @@ function parseXlsxImport(buffer: Buffer): ParsedEmployeeImportRow[] {
     );
   }
 
-  const sheet = workbook.Sheets[EMPLOYEE_IMPORT_SHEET_NAME];
+  const official = Boolean(workbook.Sheets[OFFICIAL_EMPLOYEE_IMPORT_SHEET]);
+  if (official && workbook.Sheets[EMPLOYEE_IMPORT_SHEET_NAME])
+    throwEmployeeError(
+      HttpStatus.BAD_REQUEST,
+      'IMPORT_SCHEMA_INVALID',
+      'Envie apenas um modelo por arquivo.',
+    );
+  const sheet =
+    workbook.Sheets[
+      official ? OFFICIAL_EMPLOYEE_IMPORT_SHEET : EMPLOYEE_IMPORT_SHEET_NAME
+    ];
   if (!sheet) {
     throwEmployeeError(
       HttpStatus.BAD_REQUEST,
@@ -453,17 +509,27 @@ function parseXlsxImport(buffer: Buffer): ParsedEmployeeImportRow[] {
   }
 
   const headers = (rows[0] ?? []).map((h) =>
-    String(h ?? '')
-      .trim()
-      .toLowerCase(),
+    cellToString(h).trim().toLowerCase(),
   );
-  validateHeaders(headers);
+  if (official) {
+    const actual = headers.filter(Boolean);
+    if (
+      actual.length !== 7 ||
+      new Set(actual).size !== 7 ||
+      OFFICIAL_EMPLOYEE_IMPORT_COLUMNS.some((h) => !actual.includes(h))
+    )
+      throwEmployeeError(
+        HttpStatus.BAD_REQUEST,
+        'IMPORT_SCHEMA_INVALID',
+        'O modelo oficial exige as sete colunas: Matr, Nome, Contrato, Emprego, Admissão, Validade máxima e e-mail institucional.',
+      );
+  } else validateHeaders(headers);
 
   const parsed: ParsedEmployeeImportRow[] = [];
   for (let i = 1; i < rows.length; i++) {
     const rowArr = rows[i] ?? [];
     const isEmpty = rowArr.every(
-      (v) => v === null || v === undefined || String(v).trim() === '',
+      (v) => v === null || v === undefined || cellToString(v).trim() === '',
     );
     if (isEmpty) continue;
     if (parsed.length >= EMPLOYEE_IMPORT_MAX_ROWS) {
@@ -476,9 +542,53 @@ function parseXlsxImport(buffer: Buffer): ParsedEmployeeImportRow[] {
 
     const obj: Record<string, unknown> = {};
     headers.forEach((h, colIdx) => {
-      if (h) obj[h] = rowArr[colIdx] ?? null;
+      if (h) {
+        // sheet_to_json may turn styled numeric dates into local Date objects.
+        // Read the original numeric serial, never the formatted/cached display.
+        const cell = sheet[
+          XLSX.utils.encode_cell({ r: range.s.r + i, c: range.s.c + colIdx })
+        ] as XLSX.CellObject | undefined;
+        obj[h] = cell?.v ?? null;
+      }
     });
-    parsed.push(normalizeRecord(i + 1, obj));
+    if (official) {
+      const regCol = headers.indexOf('matr');
+      const regCell = sheet[
+        XLSX.utils.encode_cell({ r: range.s.r + i, c: range.s.c + regCol })
+      ] as XLSX.CellObject | undefined;
+      if (
+        regCell?.t === 'n' &&
+        typeof regCell.v === 'number' &&
+        Number.isSafeInteger(regCell.v) &&
+        typeof regCell.z === 'string' &&
+        /^0{5}$/.test(regCell.z)
+      )
+        obj.matr = ssf.format(regCell.z, regCell.v);
+      const record = normalizeOfficialRecord(
+        range.s.r + i + 1,
+        obj,
+        Boolean(workbook.Workbook?.WBProps?.date1904),
+      );
+      if (
+        rowArr.some(
+          (value, column) =>
+            !headers[column] &&
+            value !== null &&
+            value !== undefined &&
+            cellToString(value).trim() !== '',
+        )
+      ) {
+        record.rowErrorCode = 'UNMAPPED_COLUMN';
+        record.rowErrorMessage =
+          'Linha possui dados em coluna sem cabeçalho. Corrija a planilha.';
+      }
+      parsed.push(record);
+    } else {
+      if (workbook.Workbook?.WBProps?.date1904)
+        for (const key of ['data_admissao', 'inicio_funcao', 'fim_funcao'])
+          if (typeof obj[key] === 'number') obj[key] = obj[key] + 1462;
+      parsed.push(normalizeRecord(range.s.r + i + 1, obj));
+    }
   }
 
   if (parsed.length === 0) {
@@ -561,11 +671,134 @@ export function buildEmployeeImportTemplateXlsx(): Buffer {
   const ws = XLSX.utils.aoa_to_sheet(data);
   // Force matricula_funcional column (F) as text to preserve leading zeros
   for (const addr of ['F2', 'F3']) {
-    if (ws[addr]) {
-      ws[addr].t = 's';
-      ws[addr].z = '@';
+    const cell = ws[addr] as XLSX.CellObject | undefined;
+    if (cell) {
+      cell.t = 's';
+      cell.z = '@';
     }
   }
   XLSX.utils.book_append_sheet(wb, ws, EMPLOYEE_IMPORT_SHEET_NAME);
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+}
+
+function assertSafeXlsxArchive(buffer: Buffer): void {
+  let end = -1;
+  for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65557); i--)
+    if (buffer.readUInt32LE(i) === 0x06054b50) {
+      end = i;
+      break;
+    }
+  const invalid = () =>
+    throwEmployeeError(
+      HttpStatus.BAD_REQUEST,
+      'IMPORT_SCHEMA_INVALID',
+      'Arquivo XLSX inválido ou acima dos limites de segurança.',
+    );
+  if (end < 0) return invalid();
+  const entries = buffer.readUInt16LE(end + 10);
+  let offset = buffer.readUInt32LE(end + 16),
+    total = 0;
+  if (entries > 2048) return invalid();
+  for (let i = 0; i < entries; i++) {
+    if (
+      offset + 46 > buffer.length ||
+      buffer.readUInt32LE(offset) !== 0x02014b50
+    )
+      return invalid();
+    const size = buffer.readUInt32LE(offset + 24),
+      len = buffer.readUInt16LE(offset + 28);
+    const name = buffer.toString('utf8', offset + 46, offset + 46 + len);
+    total += size;
+    if (
+      total > 32 * 1024 * 1024 ||
+      buffer.readUInt16LE(offset + 8) & 1 ||
+      /vbaProject|externalLinks/i.test(name)
+    )
+      return invalid();
+    offset +=
+      46 +
+      len +
+      buffer.readUInt16LE(offset + 30) +
+      buffer.readUInt16LE(offset + 32);
+  }
+}
+
+function normalizeOfficialRecord(
+  rowNumber: number,
+  raw: Record<string, unknown>,
+  date1904: boolean,
+): ParsedEmployeeImportRow {
+  const text = (key: string) =>
+    cellToString(raw[key]).trim().replace(/\s+/g, ' ');
+  const date = (key: string) => {
+    const val = raw[key];
+    if (val instanceof Date) return parseCellDateValue(val, key);
+    if (typeof val === 'number')
+      return parseCellDateValue(val + (date1904 ? 1462 : 0), key);
+    const str = text(key);
+    const br = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(str);
+    return parseCellDateValue(br ? `${br[3]}-${br[2]}-${br[1]}` : str, key);
+  };
+  let result = normalizeRecord(rowNumber, {
+    nome_completo: text('nome'),
+    email: text('e-mail institucional'),
+    matricula_funcional: text('matr'),
+    funcao: text('emprego'),
+  });
+  result = {
+    ...result,
+    sourceModel: 'FATEC',
+    contractType: text('contrato').toUpperCase(),
+    validityPending: false,
+  };
+  try {
+    if (result.rowErrorCode)
+      throw new Error(result.rowErrorMessage ?? 'Linha inválida.');
+    if (!/^\d{5}$/.test(result.registrationNumber ?? ''))
+      throw new Error(
+        'Matrícula funcional deve conter cinco dígitos. Zeros ausentes não podem ser recuperados com segurança.',
+      );
+    if (!result.name || result.name.length > 160)
+      throw new Error('Nome obrigatório, com no máximo 160 caracteres.');
+    if (!result.assignmentTitle || result.assignmentTitle.length > 120)
+      throw new Error('Emprego obrigatório, com no máximo 120 caracteres.');
+    if (
+      !result.email ||
+      result.email.length > 254 ||
+      !isEmail(result.email) ||
+      !/^[^\s@]+@cps\.sp\.gov\.br$/.test(result.email)
+    )
+      throw new Error(
+        'E-mail institucional inválido. Utilize o domínio cps.sp.gov.br.',
+      );
+    if (!['INDETERMINADO', 'DETERMINADO'].includes(result.contractType ?? ''))
+      throw new Error(
+        'Contrato inválido. Utilize INDETERMINADO ou DETERMINADO.',
+      );
+    result.admissionDate = date('admissão');
+    if (!result.admissionDate) throw new Error('Data de admissão obrigatória.');
+    result.startsOn = result.admissionDate;
+    const until = text('validade máxima');
+    result.validityPending =
+      until.toLocaleLowerCase('pt-BR') === 'pendente prorrogação';
+    if (result.contractType === 'INDETERMINADO' && until)
+      throw new Error('Validade incompatível com contrato indeterminado.');
+    if (result.contractType === 'DETERMINADO' && !until)
+      throw new Error(
+        'Contrato determinado exige data de validade ou pendente prorrogação.',
+      );
+    result.validUntil = result.validityPending ? null : date('validade máxima');
+    assertValidDateRange(
+      parseIsoDateOnly(result.admissionDate, 'Admissão'),
+      result.validUntil
+        ? parseIsoDateOnly(result.validUntil, 'Validade máxima')
+        : null,
+    );
+    result.active = true;
+  } catch (err) {
+    result.rowErrorCode = 'INVALID_OFFICIAL_ROW';
+    result.rowErrorMessage =
+      err instanceof Error ? err.message : 'Linha inválida.';
+  }
+  return result;
 }

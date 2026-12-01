@@ -13,9 +13,11 @@ export type EmployeeAssignmentEffectiveStatus =
   | 'FUTURE'
   | 'EXPIRED'
   | 'ENDED'
-  | 'ARCHIVED';
+  | 'ARCHIVED'
+  | 'PENDING_EXTENSION';
 
 export type EmployeeValidityKind =
+  | 'PENDING_EXTENSION'
   | 'INDETERMINATE'
   | 'UNTIL_DATE'
   | 'NO_ACTIVE_ASSIGNMENT';
@@ -199,6 +201,8 @@ export interface EmployeeAccessStatusResponse {
 // ==========================================
 
 export interface EmployeeAssignmentView {
+  contractType?: string | null;
+  validityPending?: boolean;
   id: Uuid;
   title: string;
   startsOn: IsoDate | null;
@@ -485,6 +489,7 @@ export interface EmployeeImportTemplateMetadata {
 }
 
 export interface EmployeeImportBatchCounts {
+  selectedGroups?: number;
   totalRows: number;
   totalGroups: number;
   readyCreate: number;
@@ -498,7 +503,17 @@ export interface EmployeeImportBatchCounts {
   cancelled: number;
 }
 
+export interface EmployeeImportProgress {
+  total: number;
+  processed: number;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  percentage: number;
+}
+
 export interface EmployeeImportBatchView {
+  progress?: EmployeeImportProgress;
   batchId: Uuid;
   schemaVersion: string;
   mode: EmployeeImportMode;
@@ -530,6 +545,8 @@ export interface EmployeeImportRowView {
     hasRg?: boolean;
     admissionDate?: string | null;
     assignmentTitle?: string | null;
+    contractType?: string | null;
+    validityPending?: boolean;
     startsOn?: string | null;
     validUntil?: string | null;
     active?: boolean | null;

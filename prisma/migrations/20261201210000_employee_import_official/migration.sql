@@ -1,0 +1,2 @@
+ALTER TABLE "EmployeeAssignment" ADD COLUMN "contractType" TEXT, ADD COLUMN "validityPending" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "EmployeeAssignment" ADD CONSTRAINT "EmployeeAssignment_contract_validity_check" CHECK (("contractType" IS NULL AND NOT "validityPending") OR ("contractType" IS NOT NULL AND "contractType" = 'INDETERMINADO' AND "validUntil" IS NULL AND NOT "validityPending") OR ("contractType" IS NOT NULL AND "contractType" = 'DETERMINADO' AND (("validityPending" AND "validUntil" IS NULL) OR (NOT "validityPending" AND "validUntil" IS NOT NULL))));

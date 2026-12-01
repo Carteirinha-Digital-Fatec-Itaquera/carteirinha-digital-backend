@@ -1,7 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   EmployeeImportBatch,
-  EmployeeImportBatchState,
   EmployeeImportMode,
   EmployeeImportRowDecision,
   EmployeeImportRowState,
@@ -91,6 +90,22 @@ export class EmployeeImportService {
       mimeType: file.mimetype,
     });
 
+    // Official sheets represent one person per row, unlike the legacy multi-assignment model.
+    for (const row of parsedRows.filter((r) => r.sourceModel === 'FATEC')) {
+      if (
+        parsedRows.some(
+          (other) =>
+            other !== row &&
+            ((row.email && other.email === row.email) ||
+              (row.registrationNumber &&
+                other.registrationNumber === row.registrationNumber)),
+        )
+      ) {
+        row.rowErrorCode = 'DUPLICATE_IDENTITY_IN_FILE';
+        row.rowErrorMessage =
+          'Matrícula ou e-mail repetido na planilha. Corrija as linhas duplicadas.';
+      }
+    }
     const fileHash = createHash('sha256').update(file.buffer).digest('hex');
 
     // Group rows by person key
@@ -310,6 +325,8 @@ export class EmployeeImportService {
             hasRg: Boolean(r.rg),
             admissionDate: r.admissionDate,
             assignmentTitle: r.assignmentTitle,
+            contractType: r.contractType ?? null,
+            validityPending: r.validityPending ?? false,
             startsOn: r.startsOn,
             validUntil: r.validUntil,
             active: effectiveActive,
@@ -336,7 +353,9 @@ export class EmployeeImportService {
       data: {
         secretaryId,
         fileHash,
-        schemaVersion: EMPLOYEE_IMPORT_SCHEMA_VERSION,
+        schemaVersion: parsedRows.some((r) => r.sourceModel === 'FATEC')
+          ? '2.0-fatec'
+          : EMPLOYEE_IMPORT_SCHEMA_VERSION,
         mode,
         state: 'ANALYZED',
         revision: 1,
@@ -373,7 +392,10 @@ export class EmployeeImportService {
     return false;
   }
 
-  async getBatch(batchId: string): Promise<EmployeeImportBatchView> {
+  async getBatch(
+    batchId: string,
+    secretaryId?: number,
+  ): Promise<EmployeeImportBatchView> {
     const batch = await this.prisma.employeeImportBatch.findUnique({
       where: { id: batchId },
     });
@@ -384,14 +406,67 @@ export class EmployeeImportService {
         'Lote de importação não encontrado.',
       );
     }
-    return this.toBatchView(batch);
+    if (secretaryId !== undefined && batch.secretaryId !== secretaryId)
+      throwEmployeeError(
+        HttpStatus.FORBIDDEN,
+        'ROLE_FORBIDDEN',
+        'Este lote pertence a outra sessão administrativa.',
+      );
+    if (batch.state === 'ANALYZED' && batch.expiresAt.getTime() <= Date.now()) {
+      await this.prisma.employeeImportBatch.updateMany({
+        where: {
+          id: batchId,
+          state: 'ANALYZED',
+          expiresAt: { lte: new Date() },
+        },
+        data: { state: 'EXPIRED' },
+      });
+      return this.getBatch(batchId, secretaryId);
+    }
+    const rows = await this.prisma.employeeImportRow.findMany({
+      where: { batchId },
+      select: { groupId: true, decision: true, state: true },
+    });
+    const groups = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const group = groups.get(row.groupId) ?? [];
+      group.push(row);
+      groups.set(row.groupId, group);
+    }
+    const eligible = [...groups.values()].filter((g) =>
+      ['READY_CREATE', 'READY_UPDATE'].includes(g[0].decision),
+    );
+    const counts = batch.counts as unknown as EmployeeImportBatchCounts;
+    const total = counts.selectedGroups ?? eligible.length;
+    const succeeded = eligible.filter((g) =>
+      g.every((r) => r.state === 'SUCCEEDED'),
+    ).length;
+    const failed = eligible.filter((g) =>
+      g.some((r) => r.state === 'FAILED' || r.state === 'STALE'),
+    ).length;
+    const cancelled = Math.max(
+      0,
+      eligible.filter((g) => g.every((r) => r.state === 'CANCELLED')).length -
+        (eligible.length - total),
+    );
+    const processed = Math.min(total, succeeded + failed + cancelled);
+    const terminal = !['ANALYZED', 'RUNNING'].includes(batch.state);
+    const percentage = total
+      ? Math.min(terminal ? 100 : 99, Math.floor((processed * 100) / total))
+      : 0;
+    return {
+      ...this.toBatchView(batch),
+      progress: { total, processed, succeeded, failed, cancelled, percentage },
+    };
   }
 
   async getBatchRows(
     batchId: string,
     cursor?: string,
     limit = 25,
+    secretaryId?: number,
   ): Promise<PaginatedListResponse<EmployeeImportRowView>> {
+    if (secretaryId !== undefined) await this.getBatch(batchId, secretaryId);
     const batch = await this.prisma.employeeImportBatch.findUnique({
       where: { id: batchId },
       select: { id: true },
@@ -437,6 +512,8 @@ export class EmployeeImportService {
             hasRg: Boolean(raw.hasRg),
             admissionDate: (raw.admissionDate as string | null) ?? null,
             assignmentTitle: (raw.assignmentTitle as string | null) ?? null,
+            contractType: (raw.contractType as string | null) ?? null,
+            validityPending: raw.validityPending === true,
             startsOn: (raw.startsOn as string | null) ?? null,
             validUntil: (raw.validUntil as string | null) ?? null,
             active: (raw.active as boolean | null) ?? null,
@@ -555,6 +632,10 @@ export class EmployeeImportService {
           state: 'RUNNING',
           requestId: dto.requestId,
           confirmedAt: new Date(),
+          counts: {
+            ...(batch.counts as Prisma.JsonObject),
+            selectedGroups: selectedSet.size,
+          },
         },
       });
 
@@ -675,7 +756,9 @@ export class EmployeeImportService {
   async exportReport(
     batchId: string,
     format: 'csv' | 'xlsx',
+    secretaryId?: number,
   ): Promise<{ buffer: Buffer; contentType: string; filename: string }> {
+    if (secretaryId !== undefined) await this.getBatch(batchId, secretaryId);
     const batch = await this.prisma.employeeImportBatch.findUnique({
       where: { id: batchId },
     });
