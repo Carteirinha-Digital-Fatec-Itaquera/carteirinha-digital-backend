@@ -1,3 +1,4 @@
+import { RestoreEmployeeDto } from './dto/restore-employee.dto';
 import { EmployeeContractService } from './employee-contract.service';
 import { EmployeeContractDecisionDto } from './dto/employee-contract.dto';
 import {
@@ -121,11 +122,17 @@ export class EmployeeController {
     return this.employeeService.archive(id, dto, req.secretary.id);
   }
 
+  @Get(':id/restauracao')
+  @Header('Cache-Control', 'no-store')
+  restorationPreview(@Param('id', ParseUUIDPipe) id: string) {
+    return this.employeeService.restorationPreview(id);
+  }
+
   @Post(':id/restaurar')
   @Header('Cache-Control', 'no-store')
   restore(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: EmployeeReasonMutationDto,
+    @Body() dto: RestoreEmployeeDto,
     @Req() req: SecretaryRequest,
   ) {
     return this.employeeService.restore(id, dto, req.secretary.id);

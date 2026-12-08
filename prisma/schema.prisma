@@ -745,6 +745,7 @@ model Employee {
 }
 
 model EmployeeAssignment {
+  contractReviewPending Boolean @default(false)
  contractDecisions EmployeeContractDecision[]
   contractType String?
   validityPending Boolean @default(false)

@@ -1,3 +1,5 @@
+import { RestoreEmployeeDto } from './dto/restore-employee.dto';
+import { restorationContext } from './employee-restoration';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
@@ -26,6 +28,7 @@ import { EmployeeQueryDto } from './dto/employee-query.dto';
 import { UpdateEmployeeDto } from './dto/update-employee.dto';
 import {
   buildEmployeeSearchText,
+  formatSaoPauloDate,
   EmployeeEligibilityService,
 } from './employee-eligibility.service';
 import {
@@ -594,9 +597,20 @@ export class EmployeeService {
     });
   }
 
+  async restorationPreview(id: string) {
+    const employee = await this.repository.findById(id);
+    if (!employee)
+      throwEmployeeError(
+        HttpStatus.NOT_FOUND,
+        'EMPLOYEE_NOT_FOUND',
+        'Funcionário não encontrado.',
+      );
+    return restorationContext(this.prisma, employee);
+  }
+
   async restore(
     id: string,
-    dto: EmployeeReasonMutationDto,
+    dto: RestoreEmployeeDto,
     secretaryId: number,
   ): Promise<EmployeeProfileView> {
     return this.prisma.$transaction(async (tx) => {
@@ -618,6 +632,55 @@ export class EmployeeService {
         );
       }
 
+      const context = await restorationContext(tx, current);
+      if (!context.canRestore)
+        throwEmployeeError(
+          HttpStatus.CONFLICT,
+          'RESTORE_REVIEW_REQUIRED',
+          context.blockReason ?? 'Restauração indisponível.',
+        );
+      if (context.requiresContractReview) {
+        const a = context.assignment!;
+        if (
+          dto.reopenAssignmentId !== a.id ||
+          dto.reopenDecisionId !== a.decisionId ||
+          dto.expectedValidUntil !== a.validUntil
+        )
+          throwEmployeeError(
+            HttpStatus.CONFLICT,
+            'CONTRACT_REOPEN_CONFIRMATION_REQUIRED',
+            'Confirme explicitamente a reabertura do vínculo indicado na prévia atual da restauração.',
+          );
+        await tx.employeeAssignment.update({
+          where: { id: a.id },
+          data: { active: true, endedAt: null, contractReviewPending: true },
+        });
+        await tx.employeeAudit.create({
+          data: {
+            employeeId: id,
+            actorRole: 'secretary',
+            actorId: String(secretaryId),
+            action: 'CONTRACT_REVIEW_REOPENED',
+            requestId: 'reopen-' + id + '-' + (current.version + 1),
+            reason: normalizeDisplayText(dto.reason),
+            changedFields: {
+              assignmentId: a.id,
+              decisionId: a.decisionId,
+              validUntil: a.validUntil,
+              contractReviewPending: true,
+            },
+          },
+        });
+      } else if (
+        dto.reopenAssignmentId ||
+        dto.reopenDecisionId ||
+        dto.expectedValidUntil
+      )
+        throwEmployeeError(
+          HttpStatus.CONFLICT,
+          'RESTORE_CONTEXT_CHANGED',
+          'Este arquivamento não permite reabrir vínculos.',
+        );
       const updated = await this.repository.updateAggregate(
         id,
         dto.expectedVersion,
@@ -644,7 +707,11 @@ export class EmployeeService {
           action: 'EMPLOYEE_RESTORED',
           requestId: `restore-${id}-${updated.version}`,
           reason: normalizeDisplayText(dto.reason),
-          changedFields: { accountStatus: 'ACTIVE' },
+          changedFields: {
+            accountStatus: 'ACTIVE',
+            reopenedAssignmentId: context.assignment?.id ?? null,
+            contractReviewPending: context.requiresContractReview,
+          },
         },
       });
 
@@ -921,6 +988,13 @@ export class EmployeeService {
           startsOn: nextStartsOn,
           validUntil: nextValidUntil,
           validityPending: nextValidityPending,
+          ...(dto.validUntil &&
+          nextValidUntil &&
+          nextValidUntil.toISOString().slice(0, 10) >=
+            formatSaoPauloDate(new Date()) &&
+          nextActive
+            ? { contractReviewPending: false }
+            : {}),
           active: nextActive,
           endedAt: nextEndedAt,
         },
@@ -953,6 +1027,8 @@ export class EmployeeService {
           reason: normalizeDisplayText(dto.reason),
           changedFields: {
             assignmentId,
+            contractReviewPending: savedAssignment.contractReviewPending,
+            previousContractReviewPending: assignment.contractReviewPending,
             validityPending: nextValidityPending,
             validUntil: nextValidUntil?.toISOString().slice(0, 10) ?? null,
             title: nextTitle,

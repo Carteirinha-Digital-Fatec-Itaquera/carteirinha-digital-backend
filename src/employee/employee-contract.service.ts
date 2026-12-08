@@ -33,8 +33,16 @@ export class EmployeeContractService {
             active: true,
             archivedAt: null,
             validityPending: false,
-            validUntil: { lte: upper },
-            OR: [{ contractType: null }, { contractType: 'DETERMINADO' }],
+            validUntil: { not: null },
+            AND: [
+              { OR: [{ contractType: null }, { contractType: 'DETERMINADO' }] },
+              {
+                OR: [
+                  { validUntil: { lte: upper } },
+                  { contractReviewPending: true },
+                ],
+              },
+            ],
           },
         },
       },
@@ -43,7 +51,11 @@ export class EmployeeContractService {
     const items = employees
       .flatMap((e) =>
         e.assignments
-          .filter((a) => isDatedContract(a) && a.validUntil! <= upper)
+          .filter(
+            (a) =>
+              isDatedContract(a) &&
+              (a.validUntil! <= upper || a.contractReviewPending),
+          )
           .map((a) => {
             const validUntil = a.validUntil!.toISOString().slice(0, 10),
               days = contractDays(validUntil, now),
@@ -62,11 +74,14 @@ export class EmployeeContractService {
               status: days < 0 ? 'EXPIRED' : 'DUE_SOON',
               expectedVersion: e.version,
               nextValidUntil,
-              canRenew: nextValidUntil >= today,
+              contractReviewPending: a.contractReviewPending,
+              canRenew: nextValidUntil >= today && days <= 3,
               renewalBlockReason:
-                nextValidUntil < today
-                  ? 'A prorrogação de um ano ainda terminaria no passado. Revise o vínculo em fluxo administrativo próprio.'
-                  : null,
+                days > 3
+                  ? 'O vencimento está fora da janela de renovação. Confira o vínculo na edição administrativa.'
+                  : nextValidUntil < today
+                    ? 'A prorrogação de um ano ainda terminaria no passado. Revise o vínculo em fluxo administrativo próprio.'
+                    : null,
               otherOpenAssignments: e.assignments.filter(
                 (other) =>
                   other.id !== a.id &&
@@ -178,8 +193,15 @@ export class EmployeeContractService {
       await tx.employeeAssignment.update({
         where: { id: assignmentId },
         data: next
-          ? { validUntil: new Date(next + 'T00:00:00Z') }
-          : { active: false, endedAt: new Date() },
+          ? {
+              validUntil: new Date(next + 'T00:00:00Z'),
+              contractReviewPending: false,
+            }
+          : {
+              active: false,
+              endedAt: new Date(),
+              contractReviewPending: false,
+            },
       });
       await tx.employee.update({
         where: { id: employeeId },

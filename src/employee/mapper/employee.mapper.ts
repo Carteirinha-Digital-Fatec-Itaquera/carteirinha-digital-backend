@@ -26,7 +26,14 @@ export class EmployeeMapper {
   contractStatus(
     employee: EmployeeEntity,
     now = new Date(),
-  ): 'CURRENT' | 'DUE_SOON' | 'EXPIRED' | 'ENDED' | 'PENDING_EXTENSION' | null {
+  ):
+    | 'CURRENT'
+    | 'DUE_SOON'
+    | 'EXPIRED'
+    | 'ENDED'
+    | 'REVIEW_REQUIRED'
+    | 'PENDING_EXTENSION'
+    | null {
     if (employee.archivedAt || employee.accountStatus === 'ARCHIVED')
       return employee.archiveReason === 'CONTRACT_NOT_RENEWED' ? 'ENDED' : null;
     const assignments = employee.assignments ?? [];
@@ -34,6 +41,12 @@ export class EmployeeMapper {
       .filter(isDatedContract)
       .map((a) => contractDays(a.validUntil!.toISOString().slice(0, 10), now));
     if (days.some((d) => d < 0)) return 'EXPIRED';
+    if (
+      assignments.some(
+        (a) => a.active && !a.archivedAt && a.contractReviewPending,
+      )
+    )
+      return 'REVIEW_REQUIRED';
     if (days.some((d) => d <= 3)) return 'DUE_SOON';
     if (assignments.some((a) => a.active && !a.archivedAt && a.validityPending))
       return 'PENDING_EXTENSION';
@@ -60,6 +73,7 @@ export class EmployeeMapper {
       title: assignment.title,
       contractType: assignment.contractType ?? null,
       validityPending: assignment.validityPending ?? false,
+      contractReviewPending: assignment.contractReviewPending ?? false,
       startsOn: dbDateToIsoDate(assignment.startsOn),
       validUntil: dbDateToIsoDate(assignment.validUntil),
       active: assignment.active,
