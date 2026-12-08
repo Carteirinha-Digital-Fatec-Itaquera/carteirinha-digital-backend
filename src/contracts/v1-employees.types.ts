@@ -259,6 +259,13 @@ export interface EmployeeProfileView {
   rg: string | null;
   admissionDate: IsoDate;
   accountStatus: EmployeeAccountStatus;
+  contractStatus?:
+    | 'CURRENT'
+    | 'DUE_SOON'
+    | 'EXPIRED'
+    | 'ENDED'
+    | 'PENDING_EXTENSION'
+    | null;
   version: number;
   assignments: EmployeeAssignmentView[];
   credential: EmployeeCredentialSummary;
@@ -350,6 +357,13 @@ export interface EmployeeListItemView {
   registrationNumber: string | null;
   admissionDate: IsoDate;
   accountStatus: EmployeeAccountStatus;
+  contractStatus?:
+    | 'CURRENT'
+    | 'DUE_SOON'
+    | 'EXPIRED'
+    | 'ENDED'
+    | 'PENDING_EXTENSION'
+    | null;
   version: number;
   activeAssignmentsCount: number;
   assignmentTitles: string[];
@@ -455,6 +469,13 @@ export interface EmployeeHistoryView {
     displayName: string;
     registrationNumber: string | null;
     accountStatus: EmployeeAccountStatus;
+    contractStatus?:
+      | 'CURRENT'
+      | 'DUE_SOON'
+      | 'EXPIRED'
+      | 'ENDED'
+      | 'PENDING_EXTENSION'
+      | null;
   };
   participations: Array<{
     participantId: Uuid;

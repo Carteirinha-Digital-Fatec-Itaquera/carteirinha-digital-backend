@@ -33,6 +33,7 @@ export interface EmployeePhotoAudit {
   createdAt: Date;
 }
 export interface EmployeeEntity {
+  archiveReason?: string | null;
   audits?: EmployeePhotoAudit[];
   id: string;
   accountId: string;

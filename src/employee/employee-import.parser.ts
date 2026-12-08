@@ -225,6 +225,15 @@ function normalizeRecord(
     const rawEmail = readStr('email');
     const rawReg = readStr('matricula_funcional');
     const rawRg = readStr('rg');
+    if (
+      rawReg &&
+      (rawReg.length > 40 || rawReg.startsWith('[MATRÍCULA NUMÉRICA AMBÍGUA'))
+    )
+      throw new Error(
+        rawReg.startsWith('[MATRÍCULA')
+          ? rawReg.slice(1, -1)
+          : 'Matrícula funcional deve ter no máximo 40 caracteres.',
+      );
     const admissionDate = parseCellDateValue(
       rawMap['data_admissao'],
       'data_admissao',
@@ -279,7 +288,11 @@ function normalizeRecord(
       email: readStr('email')
         ? normalizeEmail(readStr('email') as string)
         : null,
-      registrationNumber: readStr('matricula_funcional'),
+      registrationNumber: readStr('matricula_funcional')?.startsWith(
+        '[MATRÍCULA',
+      )
+        ? null
+        : readStr('matricula_funcional'),
       rg: null,
       admissionDate: null,
       assignmentTitle: null,
@@ -551,6 +564,15 @@ function parseXlsxImport(buffer: Buffer): ParsedEmployeeImportRow[] {
         obj[h] = cell?.v ?? null;
       }
     });
+    if (!official) {
+      const col = headers.indexOf('matricula_funcional');
+      if (col >= 0)
+        obj.matricula_funcional = readRegistrationCell(
+          sheet[
+            XLSX.utils.encode_cell({ r: range.s.r + i, c: range.s.c + col })
+          ] as XLSX.CellObject | undefined,
+        );
+    }
     if (official) {
       const regCol = headers.indexOf('matr');
       const regCell = sheet[
@@ -561,9 +583,10 @@ function parseXlsxImport(buffer: Buffer): ParsedEmployeeImportRow[] {
         typeof regCell.v === 'number' &&
         Number.isSafeInteger(regCell.v) &&
         typeof regCell.z === 'string' &&
-        /^0{5}$/.test(regCell.z)
+        /^0{1,40}$/.test(regCell.z)
       )
         obj.matr = ssf.format(regCell.z, regCell.v);
+      else obj.matr = readRegistrationCell(regCell);
       const record = normalizeOfficialRecord(
         range.s.r + i + 1,
         obj,
@@ -681,7 +704,7 @@ export function buildEmployeeImportTemplateXlsx(): Buffer {
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
 }
 
-function assertSafeXlsxArchive(buffer: Buffer): void {
+export function assertSafeXlsxArchive(buffer: Buffer): void {
   let end = -1;
   for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65557); i--)
     if (buffer.readUInt32LE(i) === 0x06054b50) {
@@ -723,6 +746,18 @@ function assertSafeXlsxArchive(buffer: Buffer): void {
   }
 }
 
+// Only a stored text value or an explicit zero mask can recover leading zeros.
+function readRegistrationCell(cell: XLSX.CellObject | undefined): unknown {
+  if (!cell) return null;
+  if (cell.t !== 'n') return cell.v;
+  if (typeof cell.v !== 'number' || !Number.isSafeInteger(cell.v) || cell.v < 0)
+    return '[MATRÍCULA NUMÉRICA AMBÍGUA: use texto; precisão ou formato inválido]';
+  if (typeof cell.z === 'string' && /^0{1,40}$/.test(cell.z))
+    return ssf.format(cell.z, cell.v);
+  // General numeric cells cannot tell whether Excel discarded original leading zeros.
+  return '[MATRÍCULA NUMÉRICA AMBÍGUA: confirme o identificador e salve a célula como texto]';
+}
+
 function normalizeOfficialRecord(
   rowNumber: number,
   raw: Record<string, unknown>,
@@ -754,9 +789,9 @@ function normalizeOfficialRecord(
   try {
     if (result.rowErrorCode)
       throw new Error(result.rowErrorMessage ?? 'Linha inválida.');
-    if (!/^\d{5}$/.test(result.registrationNumber ?? ''))
+    if (!/^\d{1,40}$/.test(result.registrationNumber ?? ''))
       throw new Error(
-        'Matrícula funcional deve conter cinco dígitos. Zeros ausentes não podem ser recuperados com segurança.',
+        'Matrícula funcional obrigatória: informe de 1 a 40 dígitos como texto, preservando zeros à esquerda.',
       );
     if (!result.name || result.name.length > 160)
       throw new Error('Nome obrigatório, com no máximo 160 caracteres.');
