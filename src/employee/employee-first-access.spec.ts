@@ -54,26 +54,30 @@ describe('Primeiro acesso com matrícula', () => {
     );
   });
 
-  it('concede apenas uma autorização de ativação sem sessão nem e-mail', async () => {
-    const result = await service.login(
-      { email: enrolled.email, password: ' 12345678 ' },
-      '127.0.0.1',
-    );
-    expect(result).toMatchObject({
-      mustChangePassword: true,
-      firstAccessToken: expect.any(String),
-      profileType: 'employee',
-    });
-    expect(result).not.toHaveProperty('token');
-    expect(createToken).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        purpose: 'ACTIVATE',
-        employeeId: enrolled.id,
-      }),
-    });
-    expect(send).not.toHaveBeenCalled();
-    expect(signAsync).not.toHaveBeenCalled();
-  });
+  it.each(['123', '1234', '12345', '123456', '0012345'])(
+    'concede ativação com matrícula textual %s sem sessão nem e-mail',
+    async (reg) => {
+      findByEmail.mockResolvedValue({ ...enrolled, registrationNumber: reg });
+      const result = await service.login(
+        { email: enrolled.email, password: ' ' + reg + ' ' },
+        '127.0.0.1',
+      );
+      expect(result).toMatchObject({
+        mustChangePassword: true,
+        firstAccessToken: expect.any(String) as unknown,
+        profileType: 'employee',
+      });
+      expect(result).not.toHaveProperty('token');
+      expect(createToken).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          purpose: 'ACTIVATE',
+          employeeId: enrolled.id,
+        }) as unknown,
+      });
+      expect(send).not.toHaveBeenCalled();
+      expect(signAsync).not.toHaveBeenCalled();
+    },
+  );
 
   it('rejeita o acesso de cadastro legado sem matrícula', async () => {
     findByEmail.mockResolvedValue({ ...enrolled, registrationNumber: null });

@@ -81,9 +81,7 @@ describe('Modelo oficial Fatec, sem dados reais', () => {
     });
   });
   it.each([
-    [0, '1234'],
     [0, 1234],
-    [0, '123456'],
     [1, ''],
     [1, 'x'.repeat(161)],
     [2, 'TEMPORARIO'],
@@ -106,10 +104,10 @@ describe('Modelo oficial Fatec, sem dados reais', () => {
       })[0],
     ).toMatchObject({ registrationNumber: '01234', rowErrorCode: null });
   });
-  it('aceita número inteiro de cinco dígitos, mas não frações', () => {
+  it('sinaliza célula numérica sem máscara e rejeita frações', () => {
     const row: unknown[] = [...sample];
     row[0] = 12345;
-    expect(parse([headers, row])[0].registrationNumber).toBe('12345');
+    expect(parse([headers, row])[0].rowErrorMessage).toMatch(/AMBÍGUA/);
     row[0] = 1234.5;
     expect(parse([headers, row])[0].rowErrorCode).not.toBeNull();
     expect(
@@ -117,6 +115,34 @@ describe('Modelo oficial Fatec, sem dados reais', () => {
         (sheet.A2 as XLSX.CellObject).z = '00000';
       })[0].rowErrorCode,
     ).not.toBeNull();
+  });
+  it.each(['123', '1234', '12345', '123456', '0012345'])(
+    'preserva matrícula textual %s sem completar ou converter',
+    (reg) => {
+      const r = [...sample];
+      r[0] = reg;
+      expect(parse([headers, r])[0]).toMatchObject({
+        registrationNumber: reg,
+        rowErrorCode: null,
+      });
+    },
+  );
+  it.each(['', 'a123', '1'.repeat(41)])(
+    'rejeita matrícula inválida %s',
+    (reg) => {
+      const r = [...sample];
+      r[0] = reg;
+      expect(parse([headers, r])[0].rowErrorCode).not.toBeNull();
+    },
+  );
+  it('recupera máscara de sete dígitos efetivamente salva', () => {
+    const r: unknown[] = [...sample];
+    r[0] = 12345;
+    expect(
+      parse([headers, r], (sheet) => {
+        (sheet.A2 as XLSX.CellObject).z = '0000000';
+      })[0],
+    ).toMatchObject({ registrationNumber: '0012345', rowErrorCode: null });
   });
   it('normaliza apenas espaços e e-mail, sem renomear o cargo', () => {
     const row = [...sample];
