@@ -145,6 +145,7 @@ model StudentLog {
 
 model Secretary {
  contractDecisions EmployeeContractDecision[]
+ studentImportBatches StudentImportBatch[]
   supportTickets  SupportTicket[]      @relation("SupportAssignee")
   id              Int                  @id @default(autoincrement())
   name            String
@@ -918,4 +919,39 @@ model EmployeeContractDecision {
  createdAt DateTime @default(now())
  @@unique([employeeId, requestId])
  @@index([assignmentId, createdAt])
+}
+
+model StudentImportBatch {
+ secretary Secretary @relation(fields:[secretaryId],references:[id],onDelete:Restrict)
+ id String @id @default(uuid())
+ secretaryId Int
+ fileName String
+ fileHash String
+ state String @default("ANALYZED")
+ revision Int @default(1)
+ reviewDigest String
+ requestId String?
+ requestHash String?
+ createdAt DateTime @default(now())
+ expiresAt DateTime
+ confirmedAt DateTime?
+ finishedAt DateTime?
+ leaseToken String?
+ leaseUntil DateTime?
+ rows StudentImportRow[]
+ @@index([secretaryId, createdAt])
+ @@index([state, leaseUntil])
+}
+model StudentImportRow {
+ id String @id @default(uuid())
+ batchId String
+ batch StudentImportBatch @relation(fields:[batchId], references:[id], onDelete:Cascade)
+ rowNumber Int
+ input Json
+ decision String
+ state String @default("PENDING")
+ errorMessage String?
+ processedAt DateTime?
+ @@unique([batchId,rowNumber])
+ @@index([batchId,state])
 }

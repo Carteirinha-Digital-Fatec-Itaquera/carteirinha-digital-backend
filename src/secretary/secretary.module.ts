@@ -1,3 +1,6 @@
+import { StudentImportController } from './student-import.controller';
+import { StudentImportService } from './student-import.service';
+import { SecretaryActiveGuard } from '../project-credits/guards/secretary-active.guard';
 import { Module } from '@nestjs/common';
 import { SecretaryController } from './secretary.controller';
 import { SecretaryService } from './secretary.service';
@@ -18,8 +21,10 @@ import { AuthModule } from '../auth/auth.module';
 
 @Module({
   imports: [UploadModule, DatabaseModule, UtilsModule, MailModule, AuthModule],
-  controllers: [SecretaryController],
+  controllers: [SecretaryController, StudentImportController],
   providers: [
+    StudentImportService,
+    SecretaryActiveGuard,
     UploadService,
     StudentService,
     StudentMapper,
