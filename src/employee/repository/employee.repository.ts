@@ -41,6 +41,7 @@ export interface UpdateEmployeeAggregateInput {
   qrcode?: string;
   lastLoginAt?: Date | null;
   archivedAt?: Date | null;
+  archiveReason?: string | null;
 }
 
 export abstract class EmployeeRepository {

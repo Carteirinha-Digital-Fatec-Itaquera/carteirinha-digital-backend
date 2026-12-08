@@ -1,3 +1,5 @@
+import { EmployeeContractService } from './employee-contract.service';
+import { EmployeeContractDecisionDto } from './dto/employee-contract.dto';
 import {
   Body,
   Controller,
@@ -50,6 +52,7 @@ interface SecretaryRequest {
 export class EmployeeController {
   constructor(
     private readonly employeeService: EmployeeService,
+    private readonly contracts: EmployeeContractService,
     private readonly employeeAuthService: EmployeeAuthService,
   ) {}
 
@@ -63,6 +66,23 @@ export class EmployeeController {
   @Header('Cache-Control', 'no-store')
   create(@Body() dto: CreateEmployeeDto, @Req() req: SecretaryRequest) {
     return this.employeeService.create(dto, req.secretary.id);
+  }
+
+  @Get('contratos/atencao')
+  @Header('Cache-Control', 'no-store')
+  contractAttention() {
+    return this.contracts.attention();
+  }
+
+  @Post(':id/funcoes/:assignmentId/decisao')
+  @Header('Cache-Control', 'no-store')
+  contractDecision(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('assignmentId', ParseUUIDPipe) assignmentId: string,
+    @Body() dto: EmployeeContractDecisionDto,
+    @Req() req: SecretaryRequest,
+  ) {
+    return this.contracts.decide(id, assignmentId, dto, req.secretary.id);
   }
 
   @Get(':id')

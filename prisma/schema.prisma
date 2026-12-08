@@ -144,6 +144,7 @@ model StudentLog {
 }
 
 model Secretary {
+ contractDecisions EmployeeContractDecision[]
   supportTickets  SupportTicket[]      @relation("SupportAssignee")
   id              Int                  @id @default(autoincrement())
   name            String
@@ -709,6 +710,8 @@ enum EmployeeImportRowState {
 }
 
 model Employee {
+ contractDecisions EmployeeContractDecision[]
+  archiveReason String?
   id                 String                   @id @default(uuid())
   accountId          String                   @unique @default(uuid())
   name               String
@@ -741,6 +744,7 @@ model Employee {
 }
 
 model EmployeeAssignment {
+ contractDecisions EmployeeContractDecision[]
   contractType String?
   validityPending Boolean @default(false)
   id         String    @id @default(uuid())
@@ -893,4 +897,25 @@ model EmployeeOfflineReceipt {
 
   @@unique([accountId, requestId])
   @@index([receivedAt])
+}
+
+// Durable decisions are scoped by the employee and idempotency key.
+model EmployeeContractDecision {
+ employee Employee @relation(fields:[employeeId],references:[id],onDelete:Restrict)
+ assignment EmployeeAssignment @relation(fields:[assignmentId],references:[id],onDelete:Restrict)
+ secretary Secretary @relation(fields:[secretaryId],references:[id],onDelete:Restrict)
+ id String @id @default(uuid())
+ employeeId String
+ assignmentId String
+ requestId String
+ requestHash String
+ secretaryId Int
+ action String
+ reason String
+ previousValidUntil DateTime @db.Date
+ nextValidUntil DateTime? @db.Date
+ result Json
+ createdAt DateTime @default(now())
+ @@unique([employeeId, requestId])
+ @@index([assignmentId, createdAt])
 }

@@ -564,6 +564,7 @@ export class EmployeeService {
         dto.expectedVersion,
         {
           accountStatus: 'ARCHIVED',
+          archiveReason: 'MANUAL',
           archivedAt: now,
           authVersion: current.authVersion + 1,
         },
@@ -622,6 +623,7 @@ export class EmployeeService {
         dto.expectedVersion,
         {
           accountStatus: 'ACTIVE',
+          archiveReason: null,
           archivedAt: null,
         },
         tx,

@@ -1,3 +1,4 @@
+import { EmployeeContractService } from './employee-contract.service';
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { DatabaseModule } from '../database/database.module';
@@ -38,6 +39,7 @@ import { EmployeeAccountGuard } from './guards/employee-account.guard';
     EmployeeController,
   ],
   providers: [
+    EmployeeContractService,
     EmployeeService,
     EmployeeAuthService,
     EmployeePhotoService,

@@ -1,3 +1,4 @@
+import { contractDays, isDatedContract } from '../employee-contract.dates';
 import { latestPhotoAttempt } from '../employee-photo-status';
 import { Injectable } from '@nestjs/common';
 import type {
@@ -21,6 +22,27 @@ import type {
 @Injectable()
 export class EmployeeMapper {
   constructor(private readonly eligibility: EmployeeEligibilityService) {}
+
+  contractStatus(
+    employee: EmployeeEntity,
+    now = new Date(),
+  ): 'CURRENT' | 'DUE_SOON' | 'EXPIRED' | 'ENDED' | 'PENDING_EXTENSION' | null {
+    if (employee.archivedAt || employee.accountStatus === 'ARCHIVED')
+      return employee.archiveReason === 'CONTRACT_NOT_RENEWED' ? 'ENDED' : null;
+    const assignments = employee.assignments ?? [];
+    const days = assignments
+      .filter(isDatedContract)
+      .map((a) => contractDays(a.validUntil!.toISOString().slice(0, 10), now));
+    if (days.some((d) => d < 0)) return 'EXPIRED';
+    if (days.some((d) => d <= 3)) return 'DUE_SOON';
+    if (assignments.some((a) => a.active && !a.archivedAt && a.validityPending))
+      return 'PENDING_EXTENSION';
+    return assignments.some(
+      (a) => this.eligibility.getAssignmentEffectiveStatus(a, now) === 'ACTIVE',
+    )
+      ? 'CURRENT'
+      : null;
+  }
 
   getDisplayName(
     employee: Pick<EmployeeEntity, 'name' | 'socialName'>,
@@ -132,6 +154,7 @@ export class EmployeeMapper {
       rg: options?.includeRg ? (employee.rg ?? null) : null,
       admissionDate: dbDateToIsoDate(employee.admissionDate) as string,
       accountStatus: employee.accountStatus,
+      contractStatus: this.contractStatus(employee, now),
       version: employee.version,
       assignments: assignments.map((a) => this.toAssignmentView(a, now)),
       credential: this.toCredentialSummary(employee, now),
@@ -162,6 +185,7 @@ export class EmployeeMapper {
       registrationNumber: employee.registrationNumber ?? null,
       admissionDate: dbDateToIsoDate(employee.admissionDate) as string,
       accountStatus: employee.accountStatus,
+      contractStatus: this.contractStatus(employee, now),
       version: employee.version,
       activeAssignmentsCount: evaluation.activeAssignments.length,
       assignmentTitles: evaluation.activeAssignments.map((a) => a.title),
