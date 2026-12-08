@@ -14,6 +14,7 @@ export type EmployeeAssignmentEffectiveStatus =
   | 'EXPIRED'
   | 'ENDED'
   | 'ARCHIVED'
+  | 'REVIEW_REQUIRED'
   | 'PENDING_EXTENSION';
 
 export type EmployeeValidityKind =
@@ -87,6 +88,9 @@ export type EmployeeApiErrorCode =
   | 'QR_NOT_FOUND'
   | 'EMAIL_ALREADY_EXISTS'
   | 'REGISTRATION_ALREADY_EXISTS'
+  | 'RESTORE_REVIEW_REQUIRED'
+  | 'CONTRACT_REOPEN_CONFIRMATION_REQUIRED'
+  | 'RESTORE_CONTEXT_CHANGED'
   | 'VERSION_CONFLICT'
   | 'REQUEST_ID_REUSED'
   | 'PHOTO_VERSION_CONFLICT'
@@ -203,6 +207,7 @@ export interface EmployeeAccessStatusResponse {
 export interface EmployeeAssignmentView {
   contractType?: string | null;
   validityPending?: boolean;
+  contractReviewPending?: boolean;
   id: Uuid;
   title: string;
   startsOn: IsoDate | null;
@@ -264,6 +269,7 @@ export interface EmployeeProfileView {
     | 'DUE_SOON'
     | 'EXPIRED'
     | 'ENDED'
+    | 'REVIEW_REQUIRED'
     | 'PENDING_EXTENSION'
     | null;
   version: number;
@@ -362,6 +368,7 @@ export interface EmployeeListItemView {
     | 'DUE_SOON'
     | 'EXPIRED'
     | 'ENDED'
+    | 'REVIEW_REQUIRED'
     | 'PENDING_EXTENSION'
     | null;
   version: number;
@@ -410,6 +417,26 @@ export interface UpdateEmployeeStatusRequest {
 export interface EmployeeReasonMutationRequest {
   expectedVersion: number;
   reason: string;
+}
+
+/** Preview must be reconfirmed with the employee version at restore time. */
+export interface EmployeeRestorationPreview {
+  employeeId: Uuid;
+  expectedVersion: number;
+  requiresContractReview: boolean;
+  canRestore: boolean;
+  blockReason: string | null;
+  assignment: {
+    id: Uuid;
+    decisionId: Uuid;
+    title: string;
+    validUntil: IsoDate;
+  } | null;
+}
+export interface RestoreEmployeeRequest extends EmployeeReasonMutationRequest {
+  reopenAssignmentId?: Uuid;
+  reopenDecisionId?: Uuid;
+  expectedValidUntil?: IsoDate;
 }
 
 export interface RenewEmployeeQrRequest {
@@ -474,6 +501,7 @@ export interface EmployeeHistoryView {
       | 'DUE_SOON'
       | 'EXPIRED'
       | 'ENDED'
+      | 'REVIEW_REQUIRED'
       | 'PENDING_EXTENSION'
       | null;
   };

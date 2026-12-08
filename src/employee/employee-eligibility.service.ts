@@ -55,7 +55,12 @@ export class EmployeeEligibilityService {
   getAssignmentEffectiveStatus(
     assignment: Pick<
       EmployeeAssignmentEntity,
-      'active' | 'archivedAt' | 'startsOn' | 'validUntil' | 'validityPending'
+      | 'active'
+      | 'archivedAt'
+      | 'startsOn'
+      | 'validUntil'
+      | 'validityPending'
+      | 'contractReviewPending'
     >,
     now: Date = new Date(),
   ): EmployeeAssignmentEffectiveStatus {
@@ -69,6 +74,7 @@ export class EmployeeEligibilityService {
 
     if (startsOn && startsOn > today) return 'FUTURE';
     if (validUntil && validUntil < today) return 'EXPIRED';
+    if (assignment.contractReviewPending) return 'REVIEW_REQUIRED';
     return 'ACTIVE';
   }
 
@@ -87,6 +93,7 @@ export class EmployeeEligibilityService {
         | 'startsOn'
         | 'validUntil'
         | 'validityPending'
+        | 'contractReviewPending'
       >
     >,
     photos: Array<

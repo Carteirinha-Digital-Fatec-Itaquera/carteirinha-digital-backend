@@ -178,6 +178,8 @@ export class SupportService {
       secretaryReadVersion,
       ...rest
     } = ticket;
+    // Both owner identifiers are intentionally excluded from the transport view.
+    void ownerAccountId;
     const isTitular = actor.role === 'STUDENT' || actor.role === 'EMPLOYEE';
     const ownerType = ownerEmployeeAccountId ? 'EMPLOYEE' : 'STUDENT';
     return {
@@ -310,8 +312,7 @@ export class SupportService {
               requestId: dto.requestId,
               requestHash: fingerprint,
               ownerIdentity: actor.id,
-              ownerAccountId:
-                actor.role === 'STUDENT' ? actor.accountId : null,
+              ownerAccountId: actor.role === 'STUDENT' ? actor.accountId : null,
               ownerEmployeeAccountId:
                 actor.role === 'EMPLOYEE' ? actor.accountId : null,
               lastActorRole: actor.role,
@@ -434,13 +435,33 @@ export class SupportService {
         }))
       )
         throw new BadRequestException('Página indisponível. Atualize a lista.');
+      if (admin && query.cursor) {
+        const anchor = await tx.supportTicket.findFirst({
+          where: { id: query.cursor, deletedAt: null, ...this.scope(actor) },
+          select: { createdAt: true, id: true },
+        });
+        if (!anchor)
+          throw new BadRequestException(
+            'Página indisponível. Atualize a lista.',
+          );
+        where.AND = [
+          {
+            OR: [
+              { createdAt: { lt: anchor.createdAt } },
+              { createdAt: anchor.createdAt, id: { lt: anchor.id } },
+            ],
+          },
+        ];
+      }
       const limit = query.limit ?? 20;
       const rows = await tx.supportTicket.findMany({
         where,
         select: summarySelect,
-        orderBy: [{ createdAt: admin ? 'asc' : 'desc' }, { id: 'asc' }],
+        orderBy: [{ createdAt: 'desc' }, { id: admin ? 'desc' : 'asc' }],
         take: limit + 1,
-        ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+        ...(!admin && query.cursor
+          ? { cursor: { id: query.cursor }, skip: 1 }
+          : {}),
       });
       return {
         items: rows.slice(0, limit).map((row) => {
